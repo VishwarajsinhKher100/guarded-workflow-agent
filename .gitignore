@@ -11,3 +11,9 @@ wheels/
 
 # Environment variables
 .env
+
+# Pytest cache
+.pytest_cache/
+
+# Checkpoint files
+.checkpoints/
