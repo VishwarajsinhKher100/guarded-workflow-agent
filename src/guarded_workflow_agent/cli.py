@@ -3,10 +3,10 @@ from typing import Any
 import argparse
 import json
 
+from .checkpoints import CheckpointStore, JsonCheckpointStore, SqliteCheckpointStore
 from .guardrails import build_refund_idempotency_key
 from .runner import WorkflowRunner
 from .schemas import TicketInput
-from .checkpoints import JsonCheckpointStore, SqliteCheckpointStore
 from .tools import (
     IdempotencyRecord,
     get_customer_profile,
@@ -118,26 +118,27 @@ def build_runner(
     }
 
 
-def list_paused_tickets(store_dir: Path) -> list[dict[str, Any]]:
-    paused: list[dict[str, Any]] = []
-    if not store_dir.exists():
-        return paused
-    for path in sorted(store_dir.glob("*.json")):
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if raw.get("status") == "awaiting_human_approval":
-            paused.append(
-                {
-                    "ticket_id": raw.get("ticket_id"),
-                    "status": raw.get("status"),
-                    "step_count": raw.get("step_count"),
-                    "pending_approval": raw.get("pending_approval"),
-                }
-            )
-    return paused
+def list_paused_tickets(source: CheckpointStore | Path) -> list[dict[str, Any]]:
+    store = source if hasattr(source, "list_by_status") else JsonCheckpointStore(source)
+    paused_states = store.list_by_status("awaiting_human_approval")
+    return [
+        {
+            "ticket_id": state.ticket_id,
+            "status": state.status,
+            "step_count": state.step_count,
+            "pending_approval": (
+                state.pending_approval.model_dump()
+                if state.pending_approval is not None
+                else None
+            ),
+        }
+        for state in paused_states
+    ]
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Ticket triage workflow CLI")
+    parser.add_argument("--store-type", choices=["json", "sqlite"], default="json")
     parser.add_argument("--store-dir", type=Path, default=Path(".checkpoints"))
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -169,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     args = parser.parse_args(argv)
-    runner, _ = build_runner(store_type="json", store_path=args.store_dir)
+    runner, _ = build_runner(store_type=args.store_type, store_path=args.store_dir)
 
     if args.command == "submit":
         ticket = TicketInput(
@@ -184,7 +185,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.command == "list-paused":
-        print(json.dumps(list_paused_tickets(args.store_dir), indent=2))
+        print(json.dumps(list_paused_tickets(runner.store), indent=2))
         return 0
 
     if args.command == "decide":

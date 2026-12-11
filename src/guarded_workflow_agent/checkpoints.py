@@ -46,6 +46,8 @@ class CheckpointStore(Protocol):
 
     def load(self, ticket_id: str) -> WorkflowState | None: ...
 
+    def list_by_status(self, status: str) -> list[WorkflowState]: ...
+
 
 class JsonCheckpointStore:
     """JSON file checkpoint store per ticket_id for local prototyping."""
@@ -91,6 +93,17 @@ class JsonCheckpointStore:
             return None
         raw = json.loads(target.read_text(encoding="utf-8"))
         return WorkflowState.model_validate(raw)
+
+    def list_by_status(self, status: str) -> list[WorkflowState]:
+        if not self.directory.exists():
+            return []
+        matches: list[WorkflowState] = []
+        for path in sorted(self.directory.glob("*.json")):
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            state = WorkflowState.model_validate(raw)
+            if state.status == status:
+                matches.append(state)
+        return matches
 
 
 class SqliteCheckpointStore:
@@ -188,3 +201,16 @@ class SqliteCheckpointStore:
         if row is None:
             return None
         return WorkflowState.model_validate_json(row[0])
+
+    def list_by_status(self, status: str) -> list[WorkflowState]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                """
+                SELECT state_json
+                FROM workflow_checkpoints
+                WHERE status = ?
+                ORDER BY updated_at DESC, ticket_id ASC
+                """,
+                (status,),
+            ).fetchall()
+        return [WorkflowState.model_validate_json(row[0]) for row in rows]

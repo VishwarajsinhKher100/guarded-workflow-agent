@@ -36,7 +36,14 @@ class AuditEntry(StrictBaseModel):
 
 class WorkflowState(StrictBaseModel):
     ticket_id: str = Field(..., min_length=1)
-    status: Literal["running", "paused", "completed", "fallback"] = "running"
+    status: Literal[
+        "running",
+        "paused",
+        "awaiting_human_approval",
+        "completed",
+        "fallback",
+        "escalated_max_steps",
+    ] = "running"
     step_count: int = Field(default=0, ge=0)
     max_steps: int = Field(..., ge=1)
     seen_call_hashes: list[str] = Field(default_factory=list)
@@ -49,10 +56,20 @@ class WorkflowState(StrictBaseModel):
     def validate_bounds_and_status(self) -> "WorkflowState":
         if self.step_count > self.max_steps:
             raise ValueError("step_count cannot exceed max_steps")
-        if self.status == "paused" and self.pending_approval is None:
-            raise ValueError("pending_approval is required when status is 'paused'")
-        if self.status == "fallback" and not self.fallback_info:
-            raise ValueError("fallback_info is required when status is 'fallback'")
+        if (
+            self.status in ("paused", "awaiting_human_approval")
+            and self.pending_approval is None
+        ):
+            raise ValueError(
+                f"pending_approval is required when status is '{self.status}'"
+            )
+        if (
+            self.status in ("fallback", "escalated_max_steps")
+            and not self.fallback_info
+        ):
+            raise ValueError(
+                f"fallback_info is required when status is '{self.status}'"
+            )
         return self
 
 
